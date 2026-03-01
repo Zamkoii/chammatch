@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChemMatch: Hidrolisis Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #0f172a; color: white; font-family: 'Segoe UI', sans-serif; overflow: hidden; touch-action: none; }
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 4px;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 8px;
+            border-radius: 12px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            max-width: 400px;
+            margin: auto;
+        }
+        .cell {
+            aspect-ratio: 1/1;
+            background: rgba(255,255,255,0.05);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.1s;
+            font-size: 0.8rem;
+            user-select: none;
+        }
+        .cell:active { transform: scale(0.9); }
+        .cell.selected { border: 2px solid #fbbf24; background: rgba(251, 191, 36, 0.2); }
+        .molecule-1 { background: #ef4444; color: white; } /* Asam Kuat style */
+        .molecule-2 { background: #3b82f6; color: white; } /* Basa Kuat style */
+        .molecule-3 { background: #10b981; color: white; } /* Garam Netral */
+        .molecule-4 { background: #8b5cf6; color: white; } /* Garam Asam */
+        .molecule-5 { background: #f59e0b; color: white; } /* Garam Basa */
+        
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+    </style>
+</head>
+<body class="p-4 flex flex-col items-center">
+
+    <!-- Header Stats -->
+    <div class="w-full max-w-md flex justify-between mb-4 bg-slate-800 p-3 rounded-xl border border-slate-700">
+        <div>
+            <p class="text-xs uppercase text-slate-400">Skor</p>
+            <p id="score" class="text-xl font-bold text-yellow-400">0</p>
+        </div>
+        <div class="text-center">
+            <p class="text-xs uppercase text-slate-400">Level</p>
+            <p id="level" class="text-xl font-bold">1</p>
+        </div>
+        <div class="text-right">
+            <p class="text-xs uppercase text-slate-400">Waktu</p>
+            <p id="timer" class="text-xl font-bold text-red-400">60s</p>
+        </div>
+    </div>
+
+    <!-- Game Board -->
+    <div id="board" class="grid-container w-full"></div>
+
+    <!-- Quiz Modal -->
+    <div id="quizModal" class="modal">
+        <div class="bg-slate-900 border-2 border-blue-500 p-6 rounded-2xl max-w-sm w-full shadow-2xl">
+            <h2 class="text-blue-400 font-bold mb-2">⚡ TANTANGAN KIMIA!</h2>
+            <p id="questionText" class="mb-6 text-lg"></p>
+            <div id="optionsContainer" class="space-y-3"></div>
+        </div>
+    </div>
+
+    <!-- Feedback UI -->
+    <div id="feedback" class="fixed bottom-10 bg-green-600 px-6 py-2 rounded-full opacity-0 transition-opacity pointer-events-none">
+        Bagus! +10
+    </div>
+
+    <script>
+        const BOARD_SIZE = 7;
+        const MOLECULES = [
+            { id: 1, text: 'HCl' },
+            { id: 2, text: 'NaOH' },
+            { id: 3, text: 'NaCl' },
+            { id: 4, text: 'NH4Cl' },
+            { id: 5, text: 'CH3COONa' }
+        ];
+
+        let score = 0;
+        let boardData = [];
+        let selectedCell = null;
+        let isProcessing = false;
+        let timeRemaining = 60;
+        let questionsTriggered = 0;
+
+        const questions = [
+            { q: "Garam NaCl berasal dari asam kuat dan basa kuat, sifatnya adalah...", a: ["Asam", "Basa", "Netral", "Amfoter"], correct: 2, explain: "Asam kuat + Basa kuat tidak terhidrolisis, pH = 7 (Netral)." },
+            { q: "Manakah yang mengalami hidrolisis kation?", a: ["NaCl", "CH3COONa", "NH4Cl", "Na2SO4"], correct: 2, explain: "NH4Cl mengandung kation lemah (NH4+) yang bereaksi dengan air." },
+            { q: "pH larutan CH3COONa (Garam dari Asam Lemah + Basa Kuat) adalah...", a: ["pH < 7", "pH = 7", "pH > 7", "pH = 0"], correct: 2, explain: "Hidrolisis anion menghasilkan ion OH-, membuat larutan bersifat basa." }
+        ];
+
+        function initGame() {
+            const board = document.getElementById('board');
+            boardData = [];
+            for (let i = 0; i < BOARD_SIZE * BOARD_SIZE; i++) {
+                const mol = MOLECULES[Math.floor(Math.random() * MOLECULES.length)];
+                boardData.push(mol);
+                const cell = document.createElement('div');
+                cell.className = `cell molecule-${mol.id}`;
+                cell.dataset.index = i;
+                cell.innerText = mol.text;
+                cell.onclick = () => handleCellClick(i);
+                board.appendChild(cell);
+            }
+            startTimer();
+        }
+
+        function handleCellClick(index) {
+            if (isProcessing) return;
+            const cells = document.querySelectorAll('.cell');
+            
+            if (selectedCell === null) {
+                selectedCell = index;
+                cells[index].classList.add('selected');
+            } else {
+                if (isAdjacent(selectedCell, index)) {
+                    swapCells(selectedCell, index);
+                }
+                cells[selectedCell].classList.remove('selected');
+                selectedCell = null;
+            }
+        }
+
+        function isAdjacent(idx1, idx2) {
+            const r1 = Math.floor(idx1 / BOARD_SIZE);
+            const c1 = idx1 % BOARD_SIZE;
+            const r2 = Math.floor(idx2 / BOARD_SIZE);
+            const c2 = idx2 % BOARD_SIZE;
+            return (Math.abs(r1 - r2) + Math.abs(c1 - c2)) === 1;
+        }
+
+        async function swapCells(idx1, idx2) {
+            isProcessing = true;
+            [boardData[idx1], boardData[idx2]] = [boardData[idx2], boardData[idx1]];
+            updateBoardUI();
+            
+            const matches = checkMatches();
+            if (matches.length > 0) {
+                await processMatches(matches);
+            } else {
+                // Swap back if no match
+                setTimeout(() => {
+                    [boardData[idx1], boardData[idx2]] = [boardData[idx2], boardData[idx1]];
+                    updateBoardUI();
+                    isProcessing = false;
+                }, 300);
+            }
+        }
+
+        function checkMatches() {
+            let matches = new Set();
+            // Horizontal
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE - 2; c++) {
+                    let i = r * BOARD_SIZE + c;
+                    if (boardData[i].id === boardData[i+1].id && boardData[i].id === boardData[i+2].id) {
+                        matches.add(i); matches.add(i+1); matches.add(i+2);
+                    }
+                }
+            }
+            // Vertical
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                for (let r = 0; r < BOARD_SIZE - 2; r++) {
+                    let i = r * BOARD_SIZE + c;
+                    let i2 = (r+1) * BOARD_SIZE + c;
+                    let i3 = (r+2) * BOARD_SIZE + c;
+                    if (boardData[i].id === boardData[i2].id && boardData[i].id === boardData[i3].id) {
+                        matches.add(i); matches.add(i2); matches.add(i3);
+                    }
+                }
+            }
+            return Array.from(matches);
+        }
+
+        async function processMatches(matches) {
+            score += matches.length * 10;
+            document.getElementById('score').innerText = score;
+            showFeedback(`Match! +${matches.length * 10}`);
+
+            matches.forEach(idx => {
+                boardData[idx] = MOLECULES[Math.floor(Math.random() * MOLECULES.length)];
+            });
+            
+            updateBoardUI();
+
+            // Trigger Quiz every 150 points
+            if (Math.floor(score / 150) > questionsTriggered) {
+                questionsTriggered++;
+                showQuiz();
+            } else {
+                isProcessing = false;
+            }
+        }
+
+        function updateBoardUI() {
+            const cells = document.querySelectorAll('.cell');
+            boardData.forEach((mol, i) => {
+                cells[i].className = `cell molecule-${mol.id}`;
+                cells[i].innerText = mol.text;
+            });
+        }
+
+        function showQuiz() {
+            const modal = document.getElementById('quizModal');
+            const q = questions[Math.floor(Math.random() * questions.length)];
+            document.getElementById('questionText').innerText = q.q;
+            
+            const container = document.getElementById('optionsContainer');
+            container.innerHTML = '';
+            q.a.forEach((opt, idx) => {
+                const btn = document.createElement('button');
+                btn.className = "w-full p-3 bg-slate-800 hover:bg-blue-600 rounded-xl transition text-left border border-slate-700";
+                btn.innerText = `${String.fromCharCode(65+idx)}. ${opt}`;
+                btn.onclick = () => {
+                    if (idx === q.correct) {
+                        score += 200;
+                        showFeedback("BENAR! +200 & Booster Aktif", true);
+                    } else {
+                        score -= 50;
+                        showFeedback("SALAH! -50", false);
+                    }
+                    document.getElementById('score').innerText = score;
+                    modal.style.display = 'none';
+                    isProcessing = false;
+                };
+                container.appendChild(btn);
+            });
+            modal.style.display = 'flex';
+        }
+
+        function showFeedback(text, isGood = true) {
+            const fb = document.getElementById('feedback');
+            fb.innerText = text;
+            fb.className = `fixed bottom-10 px-6 py-2 rounded-full opacity-100 transition-opacity ${isGood ? 'bg-green-600' : 'bg-red-600'}`;
+            setTimeout(() => fb.classList.add('opacity-0'), 2000);
+        }
+
+        function startTimer() {
+            const timerEl = document.getElementById('timer');
+            const interval = setInterval(() => {
+                timeRemaining--;
+                timerEl.innerText = timeRemaining + 's';
+                if (timeRemaining <= 0) {
+                    clearInterval(interval);
+                    alert(`Game Over! Skor Akhir Anda: ${score}`);
+                    location.reload();
+                }
+            }, 1000);
+        }
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
